@@ -1,0 +1,29 @@
+{
+  "productName": "bilistream",
+  "version": "0.5.1",
+  "identifier": "com.bilistream.desktop",
+  "build": {
+    "frontendDist": "../webui/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "targets": [],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.svg"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
+  }
+}

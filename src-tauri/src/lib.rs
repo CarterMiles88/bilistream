@@ -1,0 +1,97 @@
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
+};
+
+const PORT: u16 = 3150;
+
+// Force XWayland backend to avoid Wayland protocol errors with WebKitGTK
+#[cfg(target_os = "linux")]
+fn init_display_backend() {
+    if std::env::var("GDK_BACKEND").is_err() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+    // Disable GPU/hardware acceleration to avoid GBM buffer errors
+    std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+}
+
+fn open_window(app: &AppHandle) {
+    let url = format!("http://localhost:{}", PORT);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    } else {
+        let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
+            .title("Bilistream")
+            .inner_size(1280.0, 860.0)
+            .build();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(target_os = "linux")]
+    init_display_backend();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Hide window instead of closing — exit only via tray menu
+                window.hide().unwrap();
+                api.prevent_close();
+            }
+        })
+        .setup(|app| {
+            // Start axum server in background
+            tauri::async_runtime::spawn(async {
+                if let Err(e) = bilistream::webui::server::start_webui(PORT).await {
+                    eprintln!("WebUI server error: {}", e);
+                }
+            });
+
+            // Build tray menu
+            let open_item = MenuItem::with_id(app, "open", "打开控制面板", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+            // Build tray icon
+            let icon_bytes = include_bytes!("../icons/icon.png");
+            let icon = Image::from_bytes(icon_bytes).expect("Failed to load tray icon");
+
+            TrayIconBuilder::new()
+                .icon(icon)
+                .tooltip("Bilistream")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => open_window(app),
+                    "quit" => std::process::exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        open_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            // Open window after server starts
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                open_window(&handle);
+            });
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
